@@ -1,0 +1,34 @@
+name: Build iOS IPA for TrollStore
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install ldid
+        run: brew install ldid
+
+      - name: Build IPA
+        run: bash build_trollstore_ipa.sh
+
+      - name: Verify IPA
+        run: |
+          ls -lh build/选股看板-巨魔版.ipa
+          unzip -tq build/选股看板-巨魔版.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-picker-ios-trollstore
+          path: build/选股看板-巨魔版.ipa
+          if-no-files-found: error

@@ -1,0 +1,17 @@
+{
+  "appId": "com.workbuddy.stockpicker.ios",
+  "appName": "选股看板",
+  "webDir": "www",
+  "ios": {
+    "scheme": "Capacitor",
+    "allowMixedContent": true
+  },
+  "server": {
+    "iosScheme": "capacitor"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

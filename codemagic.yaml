@@ -1,0 +1,23 @@
+workflows:
+  trollstore-ipa:
+    name: 选股看板 - 巨魔 TrollStore IPA
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+
+    scripts:
+      - name: 安装 ldid（巨魔伪签工具）
+        script: |
+          brew install ldid || true
+
+      - name: 同步网页资源并构建未签名 IPA
+        script: |
+          cd "$CM_BUILD_DIR"
+          bash build_trollstore_ipa.sh
+
+      - name: 校验 IPA 结构
+        script: |
+          unzip -tq "$CM_BUILD_DIR/build/选股看板-巨魔版.ipa"
+          ls -lh "$CM_BUILD_DIR/build/选股看板-巨魔版.ipa"
+
+    artifacts:
+      - build/选股看板-巨魔版.ipa
