@@ -12091,35 +12091,56 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
 <!-- v32 start -->
 <script>
 /* ============================================================================
-   v32 - 点击任意股票名称/代码，拉起同花顺 APP 进入对应个股详情页
-   兼容：iOS 巨魔原生壳桥接 / iOS WKWebView / Android WebView / 手机浏览器
+   v33 - 修复「点击股票只打开同花顺 App、不进入对应股票详情」的 BUG
+   根因：client://client.html?... 是同花顺 App 内 H5 专用跳转协议，
+        从外部 App / WebView 调用只会被系统当作普通 scheme 拉起 App 首页。
+   修复：外部 iOS 使用真机已核验的回流协议：
+        amihexin://url=<encodeURIComponent(https://m.10jqka.com.cn/client.html?action=ymtz^webid=2205^stockcode=XXXXXX^marketid=17|33)>
+        同花顺会把 url 参数载入自身 WebView，同域 client.html?action=... 被拦截后直达原生个股报价页。
+   兜底：不带市场号回流协议 -> 官方 Universal Link -> 同花顺个股网页。
    ============================================================================ */
 (function(){
   "use strict";
-  if (window.V32 && window.V32.__ready) return;
+  if (window.V33 && window.V33.__ready) return;
 
   var CODE_RE = /^\s*(?:sh|sz|bj|SH|SZ|BJ)?(\d{6})\s*$/;
 
   function marketId(code){
     var c = String(code || "").replace(/\D/g, "");
     if (!/^\d{6}$/.test(c)) return "33";
-    if (/^(8|4|92)/.test(c)) return "151";        // 北交所（含 920xxx 新代码）
+    if (/^(8|4|92)/.test(c)) return "151";        // 北交所（市场号未获官方核验）
     if (/^(6|9)/.test(c)) return "17";            // 沪市 A 股 / 科创板
     if (/^(5|11)/.test(c)) return "20";           // 沪市基金/ETF
     if (/^(1[56]|12)/.test(c)) return "36";       // 深市基金/ETF
     return "33";                                  // 深市主板/创业板
   }
 
+  function hsPrefix(code){
+    if (/^(6|5|11)/.test(code)) return "sh_";
+    if (/^(0|3|1[56]|12)/.test(code)) return "sz_";
+    return "bj_";
+  }
+
+  function thsClientPage(code, m){
+    var u = "https://m.10jqka.com.cn/client.html?action=ymtz^webid=2205^stockcode=" + code;
+    if (m) u += "^marketid=" + m;
+    return u;
+  }
+
   function candidates(code){
     var c = String(code || "").replace(/\D/g, "");
     if (!/^\d{6}$/.test(c)) return [];
     var m = marketId(c);
-    return [
-      "client://client.html?action=ymtz^stockcode=" + c + "^marketid=" + m + "^webid=2205",
-      "amihexin://hq/" + m + "_" + c,
-      "hexin://stock?code=" + c + "&market=" + m,
-      "https://stockpage.10jqka.com.cn/" + c + "/"
-    ];
+    var enc = encodeURIComponent;
+    var withMarket = "amihexin://url=" + enc(thsClientPage(c, m));
+    var noMarket   = "amihexin://url=" + enc(thsClientPage(c, ""));
+    var universal  = "https://backwash.10jqka.com.cn/universalLink/sjcg.html?url=" +
+                     enc("https://m.10jqka.com.cn/stockpage/" + hsPrefix(c) + c + "/");
+    var webPage    = "https://stockpage.10jqka.com.cn/" + c + "/";
+    // 沪深 A 股：带 marketid 的真机已核验格式优先；北交所/基金：市场号未核验，先试不带市场号
+    return (m === "17" || m === "33")
+      ? [withMarket, noMarket, universal, webPage]
+      : [noMarket, withMarket, universal, webPage];
   }
 
   var toastEl = null, toastTimer = null;
@@ -12151,7 +12172,6 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
           window.location.href = u;
           return;
         }
-        // 自定义 scheme：用隐藏 iframe 尝试，避免整页导航失败后丢失当前页
         var f = document.createElement("iframe");
         f.style.cssText = "position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;";
         f.src = u;
@@ -12164,18 +12184,19 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
   }
 
   function openStock(rawCode, name){
-    var urls = candidates(rawCode);
+    var clean = String(rawCode || "").replace(/\D/g, "");
+    var urls = candidates(clean);
     if (!urls.length){
       toast("未识别到 6 位股票代码");
       return false;
     }
-    toast("正在打开同花顺：" + (name || rawCode) + " · " + String(rawCode).replace(/\D/g, ""));
+    toast("正在打开同花顺：" + (name || rawCode) + " · " + clean);
 
     // 1) iOS 巨魔原生壳：把候选列表交给原生，由 UIApplication.open 逐个尝试
     try{
       if (window.webkit && window.webkit.messageHandlers &&
           window.webkit.messageHandlers.nativeOpen && window.webkit.messageHandlers.nativeOpen.postMessage){
-        window.webkit.messageHandlers.nativeOpen.postMessage({ urls: urls, code: String(rawCode).replace(/\D/g, "") });
+        window.webkit.messageHandlers.nativeOpen.postMessage({ urls: urls, code: clean });
         return true;
       }
     }catch(e){}
@@ -12210,13 +12231,11 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
 
   function findStockFromEvent(target){
     if (!target || !target.closest) return null;
-    // 显式标注
     var explicit = target.closest("[data-ths-code]");
     if (explicit) return { code: explicit.getAttribute("data-ths-code"), name: explicit.getAttribute("data-ths-name") || "" };
 
     if (isInteractive(target)) return null;
 
-    // 名称 / 代码 span
     var nameEl = target.closest(".name");
     if (nameEl && nameEl.closest(".row,tr,.v31-snap-row,.stock-item,.watch-row")){
       var row = nameEl.closest(".row,tr,.v31-snap-row,.stock-item,.watch-row");
@@ -12235,7 +12254,6 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
       if (c) return { code: c, name: "" };
     }
 
-    // 表格单元格：代码文本，或股票名 b/strong（从同一行提取 6 位代码）
     var td = target.closest("td");
     if (td){
       var direct = codeFromText(td.textContent);
@@ -12247,7 +12265,6 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
       }
     }
 
-    // 行内任意纯 6 位代码文本节点
     var tn = target.nodeType === 3 ? target : (target.firstChild && target.firstChild.nodeType === 3 ? target.firstChild : null);
     if (tn){
       var c2 = codeFromText(tn.nodeValue);
@@ -12256,7 +12273,6 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
     return null;
   }
 
-  // 捕获阶段监听，避免被旧策略的事件冒泡拦截
   document.addEventListener("click", function(e){
     var found = findStockFromEvent(e.target);
     if (!found || !found.code) return;
@@ -12283,8 +12299,15 @@ table td[data-label] .watchbtn.on{background:#fdf0e7;border-color:#e39a5f;color:
     candidates: candidates,
     open: openStock
   };
+  window.V33 = {
+    __ready: true,
+    marketId: marketId,
+    candidates: candidates,
+    open: openStock,
+    version: "v33-amihexin-url-direct-quote"
+  };
 })();
 
 </script>
-<!-- v32 end -->
+<!-- v33 end -->
 </body></html>
