@@ -44,17 +44,46 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, WKScriptMessageHandler 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "nativeOpen" else { return }
         var urls: [String] = []
-        if let dict = message.body as? [String: Any], let list = dict["urls"] as? [String] {
-            urls = list
+        var code: String = ""
+        if let dict = message.body as? [String: Any] {
+            urls = dict["urls"] as? [String] ?? []
+            code = dict["code"] as? String ?? ""
         } else if let list = message.body as? [String] {
             urls = list
         }
-        // 依次尝试：同花顺官方 client:// 分时页 -> amihexin:// -> hexin:// -> 同花顺网页兜底
-        for candidate in urls {
-            guard let url = URL(string: candidate) else { continue }
-            if UIApplication.shared.canOpenURL(url) {
+        openCandidates(urls, index: 0, code: code)
+    }
+
+    /// 依次尝试候选链接；https 走 Universal Link（不能做 canOpenURL 预检），
+    /// scheme 先做 canOpenURL 预检，且根据 open 的完成回调判断是否真正唤起成功。
+    private func openCandidates(_ urls: [String], index: Int, code: String) {
+        guard index < urls.count else {
+            // 全部失败：复制代码并唤起同花顺，便于用户手动搜索
+            if !code.isEmpty {
+                UIPasteboard.general.string = code
+            }
+            if let fallback = URL(string: "amihexin://"), UIApplication.shared.canOpenURL(fallback) {
+                UIApplication.shared.open(fallback, options: [:], completionHandler: nil)
+            }
+            return
+        }
+        guard let url = URL(string: urls[index]) else {
+            openCandidates(urls, index: index + 1, code: code)
+            return
+        }
+        let isHttp = (url.scheme == "https" || url.scheme == "http")
+        if !isHttp && !UIApplication.shared.canOpenURL(url) {
+            openCandidates(urls, index: index + 1, code: code)
+            return
+        }
+        let options: [UIApplication.OpenExternalURLOptionsKey: Any] = isHttp ? [.universalLinksOnly: true] : [:]
+        UIApplication.shared.open(url, options: options) { [weak self] success in
+            if success { return }
+            if isHttp {
+                // Universal Link 被系统拒绝时，退回 Safari 打开同花顺个股网页
                 UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                return
+            } else {
+                self?.openCandidates(urls, index: index + 1, code: code)
             }
         }
     }
